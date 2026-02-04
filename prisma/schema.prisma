@@ -1,0 +1,277 @@
+// This is your Prisma schema file
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// USER & AUTHENTICATION
+// ==========================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  emailVerified DateTime?
+  passwordHash  String
+  fullName      String
+  avatarUrl     String?
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lastLoginAt DateTime?
+  deletedAt   DateTime?
+
+  // Relations
+  memberships WorkspaceMembership[]
+  createdProjects Project[] @relation("ProjectCreator")
+  createdForms Form[] @relation("FormCreator")
+
+  @@index([email])
+  @@map("users")
+}
+
+// ==========================================
+// WORKSPACES & MEMBERSHIP
+// ==========================================
+
+model Workspace {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  ownerId     String
+  logoUrl     String?
+  accentColor String?
+  
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  // Relations
+  memberships WorkspaceMembership[]
+  projects    Project[]
+  forms       Form[]
+  submissions FormSubmission[]
+
+  @@index([slug])
+  @@index([ownerId])
+  @@map("workspaces")
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+model WorkspaceMembership {
+  id          String        @id @default(uuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(MEMBER)
+  
+  invitedBy  String?
+  invitedAt  DateTime @default(now())
+  acceptedAt DateTime?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId])
+  @@index([userId])
+  @@map("workspace_memberships")
+}
+
+// ==========================================
+// PROJECTS
+// ==========================================
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+  DELETED
+}
+
+model Project {
+  id          String        @id @default(uuid())
+  workspaceId String
+  name        String
+  description String?
+  icon        String?
+  color       String?
+  status      ProjectStatus @default(ACTIVE)
+  createdBy   String
+  
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+  deletedAt  DateTime?
+
+  // Relations
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator   User      @relation("ProjectCreator", fields: [createdBy], references: [id])
+  forms     Form[]
+
+  @@index([workspaceId, status])
+  @@index([createdBy])
+  @@map("projects")
+}
+
+// ==========================================
+// FORMS & QUESTIONS
+// ==========================================
+
+enum FormStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+model Form {
+  id                       String     @id @default(uuid())
+  workspaceId              String
+  projectId                String
+  name                     String
+  description              String?
+  status                   FormStatus @default(DRAFT)
+  
+  // AI generation metadata
+  generatedWithAI    Boolean @default(false)
+  aiGenerationPrompt String?
+  aiModelVersion     String?
+  
+  // Settings
+  allowMultipleSubmissions Boolean @default(false)
+  requireAuthentication    Boolean @default(true)
+  
+  createdBy String
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  publishedAt DateTime?
+  archivedAt  DateTime?
+
+  // Relations
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  creator     User             @relation("FormCreator", fields: [createdBy], references: [id])
+  questions   FormQuestion[]
+  submissions FormSubmission[]
+
+  @@index([projectId, status])
+  @@index([workspaceId])
+  @@map("forms")
+}
+
+enum QuestionType {
+  SHORT_TEXT
+  LONG_TEXT
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  RATING
+  BINARY
+  DATE
+  NUMBER
+  EMAIL
+  PHONE
+  FILE_UPLOAD
+}
+
+model FormQuestion {
+  id           String       @id @default(uuid())
+  formId       String
+  questionText String
+  questionType QuestionType
+  
+  // Options for choice questions (JSON: {label: string, value: string}[])
+  options Json?
+  
+  // Validation
+  required        Boolean @default(false)
+  validationRules Json?
+  
+  // Adaptive logic
+  isAdaptive         Boolean @default(false)
+  adaptiveConditions Json?
+  
+  orderIndex Int
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  form      Form                 @relation(fields: [formId], references: [id], onDelete: Cascade)
+  responses SubmissionResponse[]
+
+  @@index([formId, orderIndex])
+  @@map("form_questions")
+}
+
+// ==========================================
+// SUBMISSIONS & RESPONSES
+// ==========================================
+
+enum SubmissionStatus {
+  DRAFT
+  COMPLETED
+  ARCHIVED
+}
+
+model FormSubmission {
+  id                    String           @id @default(uuid())
+  workspaceId           String
+  formId                String
+  respondentUserId      String?
+  respondentEmail       String?
+  status                SubmissionStatus @default(DRAFT)
+  
+  startedAt             DateTime  @default(now())
+  completedAt           DateTime?
+  timeToCompleteSeconds Int?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  form      Form                 @relation(fields: [formId], references: [id], onDelete: Cascade)
+  responses SubmissionResponse[]
+
+  @@index([formId, status])
+  @@index([workspaceId])
+  @@index([respondentUserId])
+  @@map("form_submissions")
+}
+
+model SubmissionResponse {
+  id           String  @id @default(uuid())
+  submissionId String
+  questionId   String
+  
+  // Polymorphic response storage
+  responseValue String?
+  responseJson  Json?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  submission FormSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  question   FormQuestion   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, questionId])
+  @@index([submissionId])
+  @@index([questionId])
+  @@map("submission_responses")
+}
